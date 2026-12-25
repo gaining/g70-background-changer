@@ -80,3 +80,7 @@ The package is still called `home.background` internally, so that updates instal
 
 - [NEMESIS](https://github.com/xwtk/hmg_nemesis) by xwtk
 - [ccNC for Gen5W](https://github.com/JacobPantuso/ccnc-gen5w) by Jacob Pantuso
+
+## License
+
+[MIT](LICENSE)
