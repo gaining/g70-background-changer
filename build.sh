@@ -6,13 +6,16 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
-VERSION=2.4.1
-VERSION_CODE=11
-CHANGELOG="New name: G70 Background Changer"
+VERSION=2.4.2
+VERSION_CODE=12
+CHANGELOG="Separate USB and included pictures; buttons no longer cut off"
 IMAGE=${IMAGE:-$ROOT/source/background.jpg}
 if [ ! -f "$IMAGE" ]; then
-    echo "No default picture: save a landscape image as source/background.jpg, or set IMAGE=/path/to/it" >&2
-    exit 1
+    [ "$IMAGE" = "$ROOT/source/background.jpg" ] || { echo "No such picture: $IMAGE" >&2; exit 1; }
+    echo "== no source/background.jpg: drawing the default picture"
+    mkdir -p "$ROOT/build"
+    IMAGE=$ROOT/build/default-background.jpg
+    python3 "$ROOT/tools/make_default_picture.py" "$IMAGE"
 fi
 
 NDK=${ANDROID_NDK:-$(ls -d "$HOME"/Android/Sdk/ndk/* | sort -V | tail -1)}

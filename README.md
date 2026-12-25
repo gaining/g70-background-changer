@@ -8,7 +8,7 @@ It is a package for [NEMESIS](https://github.com/xwtk/hmg_nemesis), the root int
 
 ## What it does
 
-- Shows JPG and PNG pictures from a USB drive, plus any built into the package.
+- Shows JPG and PNG pictures from a USB drive, plus any built into the package. The release package has none built in.
 - Sets the background for page 1 (clock, weather and map), pages 2-3 (the icon grid), or all pages.
 - Crops the picture to the 1920x720 screen and darkens it so icons and labels stay readable.
 - Can also add the picture as a theme for [ccNC for Gen5W](https://github.com/JacobPantuso/ccnc-gen5w). **This part has not been tested on a car yet.**
@@ -25,7 +25,7 @@ Other Gen5W cars may use different launcher files. The patcher checks every imag
 
 ## Using it
 
-1. Install the package zip with NEMESIS. The head unit may restart by itself during the install.
+1. Download `home-background-<version>.zip` from [Releases](https://github.com/gaining/g70-background-changer/releases) and install it with NEMESIS. The head unit may restart by itself during the install.
 2. Optional: put your pictures on a USB drive and plug it in.
 3. Open **G70 Background Changer** and pick a picture.
 4. Choose where it goes and tap **Apply**. Rebuilding the files takes a few minutes.
@@ -37,14 +37,14 @@ Other Gen5W cars may use different launcher files. The patcher checks every imag
 
 ## Building
 
-There is no ready-made download, because the repository does not include any pictures. You need Linux and:
+You only need this to change the code or build in your own pictures. You need Linux and:
 
 - a JDK
 - Python 3 with Pillow
 - the Android SDK with platform 35 and build-tools 35.0.1
 - the Android NDK
 
-Save a landscape picture as `source/background.jpg`. This is the background shown until you choose another one. Then run:
+Then run:
 
 ```sh
 ./build.sh
@@ -54,11 +54,12 @@ The package is written to `dist/home-background-<version>.zip`.
 
 Options:
 
+- **Default background:** save a landscape picture as `source/background.jpg` to show it until you choose another one. Without it, the build draws a simple dusk sky.
 - **Built-in pictures:** put JPG files in `source/wallpapers/` to list them in the app without a USB drive.
-- **Default picture from elsewhere:** `IMAGE=/path/to/picture.jpg ./build.sh`
+- **Default background from elsewhere:** `IMAGE=/path/to/picture.jpg ./build.sh`
 - **Brightness and vertical position of the default picture:** `BRIGHTNESS=0.38 FOCUS=0.45 ./build.sh`
 
-The first build creates a signing key in `keystore/`. Keep it private and back it up: Android only accepts an update signed with the same key. Set `HOMEBG_KS_PASS` before the first build to choose your own password.
+The first build creates a signing key in `keystore/`. Keep it private and back it up: Android only accepts an update signed with the same key, so your own build will not install over a release until you uninstall that first. Set `HOMEBG_KS_PASS` before the first build to choose your own password.
 
 ## How it works
 

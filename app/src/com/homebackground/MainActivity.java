@@ -15,20 +15,19 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Html;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AbsListView;
-import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
@@ -60,6 +59,7 @@ public class MainActivity extends Activity {
     private static final String[] TARGET_NAME = {"page 1", "pages 2 and 3", "all pages", "the ccNC home screen"};
     private static final int PREVIEW_W = 960, PREVIEW_H = 360;
     private static final int MAX_PICTURES = 120;
+    private static final int COLUMNS = 3;
     // Must finish before bin/hb-restart gives up waiting (WAIT=12 s there), so that
     // "Not now" still has time to land before the restart goes ahead.
     private static final long RESTART_IN_MS = 9200;
@@ -69,11 +69,12 @@ public class MainActivity extends Activity {
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService thumbsWork = Executors.newFixedThreadPool(2);
     private final Map<String, Bitmap> thumbs = new HashMap<>();
-    private final List<File> pictures = new ArrayList<>();
+    /** The picture list, one entry per line: a Heading, a String note, or a File[] of COLUMNS pictures. */
+    private final List<Object> rows = new ArrayList<>();
 
     private SharedPreferences prefs;
-    private GridView grid;
-    private TextView empty, status, now, previewHint;
+    private ListView list;
+    private TextView status, now, previewHint;
     private ImageView preview;
     private RadioGroup targets;
     private SeekBar bright, pos;
@@ -141,12 +142,12 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
         root.setPadding(dp(16), dp(12), dp(16), dp(12));
 
-        // Left: pictures on the USB drive.
+        // Left: the built-in pictures, then the ones on the USB drive.
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text("Pictures on USB", 22, TEXT);
+        TextView title = text("Pictures", 22, TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         rescan = button("Rescan USB");
@@ -154,31 +155,26 @@ public class MainActivity extends Activity {
         head.addView(rescan);
         left.addView(head);
 
-        empty = text("", 17, DIM);
-        empty.setPadding(0, dp(16), dp(16), 0);
-        left.addView(empty);
-
-        grid = new GridView(this);
-        grid.setNumColumns(GridView.AUTO_FIT);
-        grid.setColumnWidth(dp(176));
-        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setVerticalSpacing(dp(8));
-        grid.setHorizontalSpacing(dp(8));
-        grid.setPadding(0, dp(8), dp(12), 0);
-        grid.setClipToPadding(false);
+        list = new ListView(this);
+        list.setDivider(null);
+        list.setSelector(android.R.color.transparent);
+        list.setPadding(0, 0, dp(12), 0);
         adapter = new Adapter();
-        grid.setAdapter(adapter);
-        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() { @Override public void onItemClick(AdapterView<?> p, View v, int i, long id) { select(pictures.get(i).getAbsolutePath()); } });
-        left.addView(grid, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        list.setAdapter(adapter);
+        left.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         root.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
-        // Right: preview and controls.
+        // Right: preview and controls. Only the controls scroll: the buttons sit below them,
+        // outside the scroller, so they are always whole however little height there is.
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(PANEL);
+        panel.setPadding(dp(16), dp(10), dp(16), dp(8));
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PANEL);
         LinearLayout right = new LinearLayout(this);
         right.setOrientation(LinearLayout.VERTICAL);
-        right.setPadding(dp(16), dp(12), dp(16), dp(12));
         scroll.addView(right);
+        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         FrameLayout pv = new FrameLayout(this);
         pv.setBackgroundColor(0xff000000);
@@ -188,7 +184,12 @@ public class MainActivity extends Activity {
         previewHint = text("Pick a picture on the left", 18, DIM);
         previewHint.setGravity(Gravity.CENTER);
         pv.addView(previewHint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        right.addView(pv, new LinearLayout.LayoutParams(dp(552), dp(207)));
+        LinearLayout top = new LinearLayout(this);
+        top.addView(pv, new LinearLayout.LayoutParams(dp(400), dp(150)));
+        now = text("", 13, DIM);
+        now.setPadding(dp(12), 0, 0, 0);
+        top.addView(now, new LinearLayout.LayoutParams(0, dp(150), 1));
+        right.addView(top);
 
         targets = new RadioGroup(this);
         targets.setOrientation(RadioGroup.HORIZONTAL);
@@ -228,15 +229,12 @@ public class MainActivity extends Activity {
         stock.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmStock(); } });
         buttons.addView(apply, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         buttons.addView(stock, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        right.addView(buttons);
+        panel.addView(buttons);
 
-        now = text("", 15, DIM);
-        right.addView(now);
         status = text("Nothing changes until you tap Apply.", 15, TEXT);
-        status.setPadding(0, dp(4), 0, 0);
-        right.addView(status);
+        panel.addView(status);
 
-        root.addView(scroll, new LinearLayout.LayoutParams(dp(584), ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(panel, new LinearLayout.LayoutParams(dp(584), ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
         showNow();
@@ -280,7 +278,6 @@ public class MainActivity extends Activity {
         apply.setEnabled(!b && selected != null);
         stock.setEnabled(!b);
         rescan.setEnabled(!b);
-        grid.setEnabled(!b);
     }
 
     /** Progress text: into the pop-up while it is up, otherwise the status line. */
@@ -322,13 +319,20 @@ public class MainActivity extends Activity {
         return (System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 60000;
     }
 
+    private static String nowLine(String where, String what) {
+        int n = what.length();
+        if (n > 20) what = what.substring(0, 11) + "\u2026" + what.substring(n - 8);
+        return where + ":<br><font color='#d8d4d2'>" + TextUtils.htmlEncode(what) + "</font><br>";
+    }
+
     private void showNow() {
         String p1 = prefs.getString("now_p1", "the package's sky");
         String g = prefs.getString("now_grid", "the package's sky");
         String c = prefs.getString("now_ccnc", "not set");
         boolean pending = prefs.getLong("applied_boot", -1) == bootId();
-        now.setText("Page 1: " + p1 + "\nPages 2 and 3: " + g + "\nccNC home: " + c
-                + (pending ? "\n(restarting to show the latest change)" : ""));
+        // Beside the preview, so it is narrow: one line per name, however long the file name is.
+        now.setText(Html.fromHtml(nowLine("Page 1", p1) + nowLine("Pages 2 and 3", g) + nowLine("ccNC home", c)
+                + (pending ? "(shows after restart)" : "")));
     }
 
     private void remember(int t, String what) {
@@ -343,7 +347,7 @@ public class MainActivity extends Activity {
         e.putLong("applied_boot", bootId()).commit();   // not apply(): a restart follows at once
     }
 
-    // ---------------------------------------------------------------- USB pictures
+    // ---------------------------------------------------------------- finding pictures
 
     private static boolean isPicture(String name) {
         String n = name.toLowerCase(Locale.US);
@@ -387,28 +391,20 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * The pictures that ship with the package, listed first so there is always something
+     * The pictures that ship with the package, in their own section so there is always something
      * to choose without a USB drive. They live in the installed package's files/wallpapers,
      * which is root-owned but world-readable (drwxr-xr-x), so this app reads them directly
      * and needs no root and no copy into the cache.
      */
-    private void addBuiltIn(Map<String, File> found) {
-        File dir = new File(Root.PKG, "files/wallpapers");
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        Arrays.sort(files);
-        for (File f : files) {
-            if (found.size() >= MAX_PICTURES) return;
-            if (f.isFile() && isPicture(f.getName()) && f.canRead()) {
-                found.put("builtin/" + f.getName(), f);
-            }
-        }
+    private List<File> scanBuiltIn() {
+        Map<String, File> found = new LinkedHashMap<>();
+        addFrom(new File(Root.PKG, "files/wallpapers"), found);
+        return new ArrayList<>(found.values());
     }
 
-    /** The built-in pictures, then any at the top of each USB drive and in its Backgrounds folder. */
+    /** Pictures at the top of each USB drive and in its Backgrounds folder. */
     private List<File> scanDirect() {
         Map<String, File> found = new LinkedHashMap<>();
-        addBuiltIn(found);
         String internal = canonical(Environment.getExternalStorageDirectory());
         List<String> seen = new ArrayList<>();
         for (String base : new String[] {"/storage", "/mnt/media_rw", "/mnt"}) {
@@ -421,13 +417,6 @@ public class MainActivity extends Activity {
             }
         }
         return new ArrayList<>(found.values());
-    }
-
-    /** How many pictures the package ships, so scan() can tell them from USB ones. */
-    private int builtInCount() {
-        Map<String, File> f = new LinkedHashMap<>();
-        addBuiltIn(f);
-        return f.size();
     }
 
     /** When the drive is not readable by apps: root copies the pictures into our cache. */
@@ -445,61 +434,128 @@ public class MainActivity extends Activity {
     private void scan() {
         if (busy) return;
         setBusy(true);
-        empty.setText("Looking for pictures on USB...");
-        empty.setVisibility(View.VISIBLE);
+        final boolean first = rows.isEmpty();
+        if (first) showRows(new ArrayList<File>(), new ArrayList<File>(), "Looking for pictures...");
         work.execute(new Runnable() { @Override public void run() {
-            // The built-in pictures mean the list is never empty, so "empty" can no longer
-            // stand in for "no USB pictures": count them and fall back to the root copy when
-            // the drive itself turned up nothing, or an unreadable drive would be ignored.
-            int builtIn = builtInCount();
-            List<File> list = scanDirect();
-            if (list.size() <= builtIn) list.addAll(scanWithRoot());
-            final List<File> result = list;
+            final List<File> builtIn = scanBuiltIn();
+            // The built-in pictures need no USB drive and no root: show them straight away.
+            if (first) ui.post(new Runnable() { @Override public void run() {
+                showRows(builtIn, new ArrayList<File>(), "Looking for pictures on USB...");
+            } });
+            List<File> direct = scanDirect();
+            final List<File> usb = direct.isEmpty() ? scanWithRoot() : direct;
             ui.post(new Runnable() { @Override public void run() {
-                pictures.clear();
-                pictures.addAll(result);
-                adapter.notifyDataSetChanged();
-                if (result.isEmpty()) {
-                    // Only reachable if the package's own files/wallpapers is missing too.
-                    empty.setText("No pictures found, not even the built-in ones. Put JPG or PNG pictures "
-                            + "in a folder called Backgrounds on a USB drive (or at its top level), plug it "
-                            + "in, then tap Rescan USB.");
-                    empty.setVisibility(View.VISIBLE);
-                } else {
-                    empty.setVisibility(View.GONE);
-                }
+                showRows(builtIn, usb, "No USB pictures found. Put JPG or PNG pictures in a folder called "
+                        + "Backgrounds on a USB drive (or at its top level), plug it in, then tap Rescan USB.");
                 setBusy(false);
             } });
         } });
     }
 
+    /** A section title in the picture list. */
+    private static final class Heading {
+        final String title;
+        Heading(String title) { this.title = title; }
+    }
+
+    private void showRows(List<File> builtIn, List<File> usb, String noUsb) {
+        rows.clear();
+        if (!builtIn.isEmpty()) {
+            rows.add(new Heading("Included with the app"));
+            addPictureRows(builtIn);
+        }
+        rows.add(new Heading("On USB"));
+        if (usb.isEmpty()) rows.add(noUsb); else addPictureRows(usb);
+        adapter.notifyDataSetChanged();
+    }
+
+    private void addPictureRows(List<File> files) {
+        for (int i = 0; i < files.size(); i += COLUMNS) {
+            File[] line = new File[COLUMNS];   // the last line may end in nulls
+            for (int c = 0; c < COLUMNS && i + c < files.size(); c++) line[c] = files.get(i + c);
+            rows.add(line);
+        }
+    }
+
     private final class Adapter extends BaseAdapter {
-        @Override public int getCount() { return pictures.size(); }
-        @Override public Object getItem(int i) { return pictures.get(i); }
+        @Override public int getCount() { return rows.size(); }
+        @Override public Object getItem(int i) { return rows.get(i); }
         @Override public long getItemId(int i) { return i; }
+        @Override public int getViewTypeCount() { return 3; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int i) { return false; }   // the pictures take the taps, not the line
+
+        @Override public int getItemViewType(int i) {
+            Object o = rows.get(i);
+            return o instanceof Heading ? 0 : o instanceof String ? 1 : 2;
+        }
 
         @Override
         public View getView(int i, View convert, ViewGroup parent) {
-            FrameLayout cell = (FrameLayout) convert;
-            if (cell == null) {
-                cell = new FrameLayout(MainActivity.this);
-                cell.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)));
-                cell.setPadding(dp(3), dp(3), dp(3), dp(3));
-                ImageView img = new ImageView(MainActivity.this);
-                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                img.setBackgroundColor(0xff20262c);
-                cell.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                TextView name = text("", 13, 0xffffffff);
-                name.setBackgroundColor(0x99000000);
-                name.setSingleLine(true);
-                name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-                name.setPadding(dp(6), dp(2), dp(6), dp(2));
-                cell.addView(name, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            Object o = rows.get(i);
+            if (o instanceof Heading) {
+                TextView t = (TextView) convert;
+                if (t == null) {
+                    t = text("", 17, ACCENT);
+                    t.setTypeface(Typeface.DEFAULT_BOLD);
+                    t.setPadding(dp(3), dp(8), 0, dp(4));
+                }
+                t.setText(((Heading) o).title);
+                return t;
             }
-            final File f = pictures.get(i);
-            final String path = f.getAbsolutePath();
+            if (o instanceof String) {
+                TextView t = (TextView) convert;
+                if (t == null) {
+                    t = text("", 16, DIM);
+                    t.setPadding(dp(3), dp(4), dp(16), dp(8));
+                }
+                t.setText((String) o);
+                return t;
+            }
+            LinearLayout line = (LinearLayout) convert;
+            if (line == null) {
+                line = new LinearLayout(MainActivity.this);
+                line.setPadding(0, 0, 0, dp(6));
+                for (int c = 0; c < COLUMNS; c++) {
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(112), 1);
+                    if (c > 0) lp.leftMargin = dp(8);
+                    line.addView(newCell(), lp);
+                }
+            }
+            File[] files = (File[]) o;
+            for (int c = 0; c < COLUMNS; c++) bindCell((FrameLayout) line.getChildAt(c), files[c]);
+            return line;
+        }
+
+        private FrameLayout newCell() {
+            FrameLayout cell = new FrameLayout(MainActivity.this);
+            cell.setPadding(dp(3), dp(3), dp(3), dp(3));
+            ImageView img = new ImageView(MainActivity.this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setBackgroundColor(0xff20262c);
+            cell.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            TextView name = text("", 13, 0xffffffff);
+            name.setBackgroundColor(0x99000000);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            name.setPadding(dp(6), dp(2), dp(6), dp(2));
+            cell.addView(name, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            return cell;
+        }
+
+        private void bindCell(FrameLayout cell, File f) {
             final ImageView img = (ImageView) cell.getChildAt(0);
+            if (f == null) {
+                cell.setVisibility(View.INVISIBLE);   // keeps its width, so the others stay in line
+                cell.setOnClickListener(null);
+                img.setTag(null);
+                img.setImageBitmap(null);
+                return;
+            }
+            final String path = f.getAbsolutePath();
+            cell.setVisibility(View.VISIBLE);
+            cell.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { select(path); } });
             ((TextView) cell.getChildAt(1)).setText(f.getName());
             cell.setBackgroundColor(path.equals(selected) ? ACCENT : 0);
             img.setTag(path);
@@ -527,7 +583,6 @@ public class MainActivity extends Activity {
                     } });
                 } });
             }
-            return cell;
         }
     }
 
