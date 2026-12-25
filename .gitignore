@@ -7,7 +7,8 @@
 *.jks
 *.keystore
 
-# Pictures: supply your own (see README)
-/source/
+# Working pictures. Only the ones that ship with the app are published.
+/source/*
+!/source/wallpapers/
 
 __pycache__/

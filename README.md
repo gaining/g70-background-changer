@@ -8,7 +8,7 @@ It is a package for [NEMESIS](https://github.com/xwtk/hmg_nemesis), the root int
 
 ## What it does
 
-- Shows JPG and PNG pictures from a USB drive, plus any built into the package. The release package has none built in.
+- Shows JPG and PNG pictures from a USB drive, and comes with six to choose from.
 - Sets the background for page 1 (clock, weather and map), pages 2-3 (the icon grid), or all pages.
 - Crops the picture to the 1920x720 screen and darkens it so icons and labels stay readable.
 - Can also add the picture as a theme for [ccNC for Gen5W](https://github.com/JacobPantuso/ccnc-gen5w). **This part has not been tested on a car yet.**
@@ -37,7 +37,7 @@ Other Gen5W cars may use different launcher files. The patcher checks every imag
 
 ## Building
 
-You only need this to change the code or build in your own pictures. You need Linux and:
+You only need this to change the code or the included pictures. You need Linux and:
 
 - a JDK
 - Python 3 with Pillow
@@ -55,7 +55,7 @@ The package is written to `dist/home-background-<version>.zip`.
 Options:
 
 - **Default background:** save a landscape picture as `source/background.jpg` to show it until you choose another one. Without it, the build draws a simple dusk sky.
-- **Built-in pictures:** put JPG files in `source/wallpapers/` to list them in the app without a USB drive.
+- **Included pictures:** the JPG files in `source/wallpapers/` are listed in the app without a USB drive. Add or remove files there to change them.
 - **Default background from elsewhere:** `IMAGE=/path/to/picture.jpg ./build.sh`
 - **Brightness and vertical position of the default picture:** `BRIGHTNESS=0.38 FOCUS=0.45 ./build.sh`
 
@@ -80,7 +80,8 @@ The package is still called `home.background` internally, so that updates instal
 
 - [NEMESIS](https://github.com/xwtk/hmg_nemesis) by xwtk
 - [ccNC for Gen5W](https://github.com/JacobPantuso/ccnc-gen5w) by Jacob Pantuso
+- `genesis-g70-track.jpg`: photo by Diabla Media
 
 ## License
 
-[MIT](LICENSE)
+The code is under the [MIT license](LICENSE). It does not cover the pictures in `source/wallpapers/`: they belong to their owners and are included with permission, so ask the owner before using them elsewhere.

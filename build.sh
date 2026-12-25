@@ -6,9 +6,9 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
-VERSION=2.4.2
-VERSION_CODE=12
-CHANGELOG="Separate USB and included pictures; buttons no longer cut off"
+VERSION=2.4.3
+VERSION_CODE=13
+CHANGELOG="The GitHub download now includes six pictures"
 IMAGE=${IMAGE:-$ROOT/source/background.jpg}
 if [ ! -f "$IMAGE" ]; then
     [ "$IMAGE" = "$ROOT/source/background.jpg" ] || { echo "No such picture: $IMAGE" >&2; exit 1; }
@@ -41,7 +41,7 @@ cp "$OUT/images/"home_bg*.png "$OUT/images/"home_bg*.webp "$OUT/pkg/files/"
 # something to choose without a USB drive. files/ is world-readable once installed,
 # so the app reads them straight from here - no root, no copy into its cache.
 mkdir -p "$OUT/pkg/files/wallpapers"
-# Optional: the repository holds no pictures, so a fresh clone builds without any.
+# Optional: the build works without any.
 shopt -s nullglob
 WALLPAPERS=("$ROOT/source/wallpapers/"*.jpg)
 shopt -u nullglob
