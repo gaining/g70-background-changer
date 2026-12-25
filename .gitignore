@@ -1,0 +1,13 @@
+# Build output
+/build/
+/dist/
+
+# Signing keys: never publish
+/keystore/
+*.jks
+*.keystore
+
+# Pictures: supply your own (see README)
+/source/
+
+__pycache__/

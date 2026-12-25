@@ -1,0 +1,119 @@
+#!/system/bin/sh
+# NEMESIS LivePatch exec tool: lp-homebg <token> <in> <out>
+#
+# Two page groups, each with its own pictures:
+#   p1    page 1 (clock, weather, map)
+#   grid  pages 2-3 (icon grid)
+# For each group the pictures come from, in this order:
+#   - nowhere, if $C/<group>.stock exists (the group stays stock);
+#   - $C, if the Background Changer app saved a complete set there;
+#   - files/ in this package (the picture the package was built with).
+# $C survives package updates; preuninstall removes it.
+#
+#   token "launcher"  (Launcher_WP3.apk)
+#     p1:   res/drawable-hdpi/home_bg_weather_map.webp          page 1 as shown, 1920x720
+#           res/drawable-hdpi/home_bg_weather_map_default.webp  page 1 map panel, 837x720
+#           res/drawable-hdpi/home_bg_weather.png               page 1, older builds, 1920x720
+#     grid: res/drawable-hdpi/home_bg.png                       pages 2-3 fallback, 1920x630
+#   token "framework" (framework-res.apk): pages 2-3 as shown (@android:drawable/home_bg)
+#     grid: res/drawable-hyundai-hdpi/home_bg.png  Hyundai/Genesis brand, 1920x630
+#           res/drawable-hdpi/home_bg.png          default brand, 1920x630
+#
+# bin/bgswap refuses (writes nothing) unless every entry exists, is a STORED image of
+# the same kind and size, and the input is a signed APK. Everything else is copied
+# byte for byte. Exit 10 = the input already holds these pictures, or there is nothing
+# to replace: the output is the input.
+# Only mksh builtins and toolbox rm/chmod.
+C=/data/nemesis/home-background
+P1_FILES="home_bg_weather_map.webp home_bg_weather_map_default.webp home_bg_weather.png"
+GRID_FILES="home_bg.png"
+
+token=""
+[ $# -ge 3 ] && { token="$1"; shift; }
+in="$1"; out="$2"
+
+# src <group> <files...>: print the folder holding the group's pictures, or nothing if stock.
+src() {
+    g=$1; shift
+    [ -f "$C/$g.stock" ] && return 0
+    for f in "$@"; do
+        [ -s "$C/$f" ] || { echo files; return 0; }
+    done
+    echo "$C"
+}
+p1=$(src p1 $P1_FILES)
+grid=$(src grid $GRID_FILES)
+
+case "$token" in
+    framework)
+        what="framework-res.apk"
+        set --
+        [ -n "$grid" ] && set -- res/drawable-hyundai-hdpi/home_bg.png=$grid/home_bg.png \
+                                res/drawable-hdpi/home_bg.png=$grid/home_bg.png ;;
+    *)
+        what="Launcher_WP3.apk"
+        set --
+        [ -n "$p1" ] && set -- res/drawable-hdpi/home_bg_weather_map.webp=$p1/home_bg_weather_map.webp \
+                              res/drawable-hdpi/home_bg_weather_map_default.webp=$p1/home_bg_weather_map_default.webp \
+                              res/drawable-hdpi/home_bg_weather.png=$p1/home_bg_weather.png
+        [ -n "$grid" ] && set -- "$@" res/drawable-hdpi/home_bg.png=$grid/home_bg.png ;;
+esac
+echo "homebg: page 1 from ${p1:-stock}, pages 2-3 from ${grid:-stock}"
+[ -f "$in" ] || { echo "homebg: cannot read the input apk $in. Nothing changed."; exit 1; }
+
+# Keep a copy of the firmware's own backgrounds, once per apk, under the names this
+# package uses, so they can be put back or copied off the unit. $in is the apk as it
+# was before this package touched it, which is why the copy is taken here: reading
+# /system instead would hand back whatever LivePatch has already patched in, so the
+# picture applied last time would be saved as if it were the firmware's.
+# A firmware without one of these entries simply saves the rest.
+S=$C/stock
+save_stock() {
+    tok=$1; shift
+    [ -f "$S/.saved-$tok" ] && return 0
+    [ -f bin/bgswap ] || return 0
+    chmod 755 bin/bgswap 2>/dev/null
+    mkdir -p "$S" 2>/dev/null || return 0
+    got=0
+    for pair in "$@"; do
+        name=${pair##*=}
+        if bin/bgswap -x "$in" "${pair%=*}=$S/.tmp" >/dev/null 2>&1 && [ -s "$S/.tmp" ]; then
+            mv "$S/.tmp" "$S/$name" && got=$((got+1))
+        else
+            rm -f "$S/.tmp"
+        fi
+    done
+    chmod 600 "$S"/*.png "$S"/*.webp 2>/dev/null
+    [ $got -gt 0 ] && touch "$S/.saved-$tok"
+    echo "homebg: saved $got stock background(s) from $what"
+}
+case "$token" in
+    framework) save_stock framework res/drawable-hyundai-hdpi/home_bg.png=home_bg.png ;;
+    *) save_stock launcher \
+           res/drawable-hdpi/home_bg_weather_map.webp=home_bg_weather_map.webp \
+           res/drawable-hdpi/home_bg_weather_map_default.webp=home_bg_weather_map_default.webp \
+           res/drawable-hdpi/home_bg_weather.png=home_bg_weather.png \
+           res/drawable-hdpi/home_bg.png=launcher_home_bg.png ;;
+esac
+if [ $# -eq 0 ]; then
+    echo "homebg: $what stays stock"
+    exit 10
+fi
+[ -f bin/bgswap ] || { echo "homebg: bin/bgswap is missing from the package"; exit 1; }
+for a in "$@"; do
+    f="${a#*=}"
+    [ -s "$f" ] || { echo "homebg: missing $f"; exit 1; }
+done
+chmod 755 bin/bgswap 2>/dev/null
+rm -f "$out"
+msg=$(bin/bgswap "$in" "$out" "$@" 2>&1)
+rc=$?
+case "$rc" in
+    0) ;;
+    10) rm -f "$out"; echo "$msg"; exit 10 ;;
+    126|127) rm -f "$out"; echo "homebg: this unit could not run bin/bgswap (exit $rc). Nothing changed."; exit 1 ;;
+    *) rm -f "$out"; echo "$msg"; exit 1 ;;
+esac
+[ -s "$out" ] || { rm -f "$out"; echo "homebg: the patcher wrote nothing. Nothing changed."; exit 1; }
+echo "homebg: $what patched: home screen backgrounds replaced"
+exit 0

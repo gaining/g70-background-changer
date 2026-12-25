@@ -1,0 +1,179 @@
+#!/system/bin/sh
+# hb-apply <p1|grid|all> <set|stock> [stage-dir]
+# Run as root by the Background Changer app (nemesis root -c). Saves the pictures for a
+# page group (or marks it stock), rebuilds this package's LivePatch outputs and checks
+# them. The change shows after the next restart.
+#   p1 = page 1, grid = pages 2-3, all = both.
+# Prints progress lines, then HB_OK or HB_FAIL <reason> as the last line.
+# Exit 0 ok, 1 failed (the previous pictures are put back), 2 usage.
+# Only mksh builtins and toolbox (cat, mv, rm, mkdir, chmod, ls, touch).
+C=/data/nemesis/home-background
+ID=home.background
+P1_FILES="home_bg_weather_map.webp home_bg_weather_map_default.webp home_bg_weather.png"
+GRID_FILES="home_bg.png"
+LAUNCHER_OUT=/data/nemesis/livepatch/out/system/app/Launcher_WP3.apk
+FRAMEWORK_OUT=/data/nemesis/livepatch/out/system/framework/framework-res.apk
+REBOOT_REQ=/data/nemesis/queue/reboot.req
+
+# Why the repair below runs with NEMESIS_JOB set.
+#
+# nemesis livepatch repair -> prepare() -> lp_commit() -> lp_swap_flush() -> lp_swap_add().
+# lp_swap_add() swaps the mount live and then calls after_swap(), which runs
+# maps_users(target, SIGKILL): every process with the target mapped is killed.
+# framework-res.apk is mapped by every app on the unit, so a pages-2-3 change kills
+# Background Changer itself - the "crash" this package used to warn about.
+#
+# With NEMESIS_JOB set and the framework up, lp_swap_add() returns early instead:
+# it logs "<target> changed; reboot to apply" and leaves the mount alone, because
+# boot-apply mounts the new outputs at the next start. Nothing is killed. That is
+# exactly right here - this script restarts the unit a few lines further down, and
+# the new picture only appears after that restart either way, so the live swap was
+# always paying a kill for nothing.
+#
+# Checked against the NEMESIS source before relying on it:
+#   - `livepatch` returns from main() before the unsetenv("NEMESIS_JOB") that the
+#     watchdog/svcmgr/usb-handler ops do, so the value reaches cmd_livepatch.
+#   - job_guard() is only called by install/uninstall/wipe, never by livepatch, so
+#     nothing here drains the deferred reboot or skips the tunnel.
+#   - util.c only writes a QUEUE_DIR/<n>.hook marker when the value starts with a
+#     digit, so a non-numeric value leaves no stray marker behind.
+#   - cmd_reboot() with NEMESIS_JOB set writes REBOOT_REQ instead of rebooting, so
+#     the early-return path cannot restart the unit behind this script's back.
+# It is an internal variable rather than documented interface: if a NEMESIS update
+# changes this, the symptom is the old behaviour (the app dies again), not damage.
+JOB_TAG=home.background
+
+fail() { echo "HB_FAIL $*"; exit 1; }
+case "$0" in */bin/*) cd "${0%/bin/*}" || fail "cannot enter the package folder" ;; esac
+[ -x bin/bgswap ] || chmod 755 bin/bgswap 2>/dev/null
+[ -f bin/bgswap ] || fail "bin/bgswap is missing; reinstall G70 Background Changer"
+
+group=$1; action=$2; stage=$3
+case "$group" in p1|grid) groups=$group ;; all) groups="p1 grid" ;; *) echo "usage: hb-apply <p1|grid|all> <set|stock> [stage-dir]"; exit 2 ;; esac
+case "$action" in set) [ -d "$stage" ] || fail "no picture folder $stage" ;; stock) ;; *) echo "usage"; exit 2 ;; esac
+
+files_of() { [ "$1" = p1 ] && echo $P1_FILES || echo $GRID_FILES; }
+# entries <dir> <groups>: bgswap launcher arguments for these groups, pictures from <dir>
+entries() {
+    d=$1; shift
+    for g in "$@"; do
+        if [ $g = p1 ]; then
+            echo "res/drawable-hdpi/home_bg_weather_map.webp=$d/home_bg_weather_map.webp"
+            echo "res/drawable-hdpi/home_bg_weather_map_default.webp=$d/home_bg_weather_map_default.webp"
+            echo "res/drawable-hdpi/home_bg_weather.png=$d/home_bg_weather.png"
+        else
+            echo "res/drawable-hdpi/home_bg.png=$d/home_bg.png"
+        fi
+    done
+}
+# check <apk> <args...>: 10 = apk already holds them, 0 = they fit but differ, 1 = refused
+check() { a=$1; shift; bin/bgswap "$a" /dev/null "$@" >/dev/null 2>&1; }
+
+mkdir -p "$C" && chmod 700 "$C" || fail "cannot create $C"
+
+# The firmware's own backgrounds are backed up by bin/lp-homebg, not here: LivePatch
+# hands that tool the apk as it was before this package touched it, while /system
+# reads back whatever LivePatch has already patched in. Backing up from here would
+# save the picture applied last time as if it were stock.
+
+# 1. Check the new pictures fit before changing anything.
+if [ $action = set ]; then
+    for g in $groups; do
+        for f in $(files_of $g); do [ -s "$stage/$f" ] || fail "picture $f was not saved"; done
+    done
+    echo "checking the pictures against the launcher"
+    check /system/app/Launcher_WP3.apk $(entries "$stage" $groups); rc=$?
+    [ $rc = 0 -o $rc = 10 ] || fail "the launcher refused the pictures (wrong size or kind)"
+    case " $groups " in *" grid "*)
+        echo "checking the pictures against framework-res"
+        check /system/framework/framework-res.apk res/drawable-hyundai-hdpi/home_bg.png=$stage/home_bg.png; rc=$?
+        [ $rc = 0 -o $rc = 10 ] || fail "framework-res refused the picture (wrong size or kind)" ;;
+    esac
+fi
+
+# 2. Keep the current state so a failed rebuild can be undone.
+rm -rf "$C/old"; mkdir "$C/old" || fail "cannot write $C"
+for g in $groups; do
+    [ -f "$C/$g.stock" ] && mv "$C/$g.stock" "$C/old/"
+    for f in $(files_of $g); do [ -f "$C/$f" ] && mv "$C/$f" "$C/old/"; done
+done
+undo() {
+    for g in $groups; do
+        rm -f "$C/$g.stock"; for f in $(files_of $g); do rm -f "$C/$f"; done
+    done
+    for f in $(ls "$C/old"); do mv "$C/old/$f" "$C/"; done
+    rm -rf "$C/old"
+}
+
+# 3. Save the new state.
+for g in $groups; do
+    if [ $action = stock ]; then
+        touch "$C/$g.stock"
+    else
+        for f in $(files_of $g); do
+            cat "$stage/$f" > "$C/$f.new" && mv "$C/$f.new" "$C/$f" || { undo; fail "cannot save $f"; }
+        done
+    fi
+done
+# Files only: "old" and "stock" are folders, and 600 on a folder cannot be entered.
+for f in "$C"/*; do [ -f "$f" ] && chmod 600 "$f"; done 2>/dev/null
+
+# 4. Rebuild.
+rebuild() {
+    echo "rebuilding the patched files"
+    # A reboot request that was already pending is somebody else's: do not clear it.
+    had_req=0
+    [ -f "$REBOOT_REQ" ] && had_req=1
+    NEMESIS_JOB=$JOB_TAG nemesis livepatch repair $ID 2>&1
+    # REBOOT_REQ appears only on the early-return path above, so its arrival is proof the
+    # live swap - and the kill with it - was skipped. Worth saying out loud: it is the one
+    # externally visible difference between the two paths.
+    if [ "$had_req" = 0 ] && [ -f "$REBOOT_REQ" ]; then
+        echo "livepatch deferred the swap to the restart (no apps killed)"
+        # bin/hb-restart owns the restart in this package, and "Not now" must be able to
+        # stop it, so the request NEMESIS just parked is cleared again here. A leftover one
+        # is harmless anyway - it carries a boot token and is dropped on the next boot.
+        rm -f "$REBOOT_REQ"
+    elif [ "$had_req" = 0 ]; then
+        echo "livepatch swapped the files live; apps holding them were restarted"
+    fi
+    n=0
+    while [ $n -lt 150 ]; do
+        q=$(nemesis queue list 2>&1)
+        [ -z "$q" ] && break
+        sleep 2; n=$((n+1))
+    done
+}
+# verify: every group being set must be in the rebuilt outputs
+verify() {
+    [ $action = set ] || return 0
+    check "$LAUNCHER_OUT" $(entries "$C" $groups); [ $? = 10 ] || return 1
+    case " $groups " in *" grid "*)
+        check "$FRAMEWORK_OUT" res/drawable-hyundai-hdpi/home_bg.png=$C/home_bg.png; [ $? = 10 ] || return 1 ;;
+    esac
+    return 0
+}
+rebuild
+if ! verify; then
+    echo "first rebuild did not take the new pictures; rebuilding from scratch"
+    nemesis livepatch discard $ID 2>&1
+    rebuild
+    if ! verify; then
+        undo
+        rebuild
+        fail "the rebuilt files do not hold the new pictures; the previous ones are back"
+    fi
+fi
+rm -rf "$C/old"
+
+# 5. Restart, so the new pictures actually show.
+# Spawned detached and left to run: the app that started us is killed during the
+# rebuild above every time, so a restart driven from the app never happens. The
+# subshell-and-background form is what survives the root session ending.
+rm -f "$C/no-restart"
+[ -x bin/hb-restart ] || chmod 755 bin/hb-restart 2>/dev/null
+( sh bin/hb-restart </dev/null >/dev/null 2>&1 & )
+echo "restarting shortly; the new background shows when the unit comes back"
+
+echo "HB_OK"
+exit 0

@@ -1,0 +1,32 @@
+#!/system/bin/sh
+# Restart the head unit a short while after a successful background change.
+#
+# hb-apply spawns this detached, so the restart happens even though the Background
+# Changer app is killed while the LivePatch rebuild runs - which it reliably is:
+# every apply shows one root call (hb-apply) and never a second one, and the app is
+# already gone by the time the rebuild ends.
+#
+# The app gets a few seconds to cancel by creating $C/no-restart ("Not now").
+# If the app is dead it cannot cancel, which is the point: the restart still happens.
+# Toolbox shell only: no cut/sed/awk/head/tail.
+export PATH=/sbin:/vendor/bin:/system/sbin:/system/bin:/system/xbin
+C=/data/nemesis/home-background
+WAIT=${WAIT:-12}
+
+n=0
+while [ $n -lt $WAIT ]; do
+    if [ -f "$C/no-restart" ]; then
+        rm -f "$C/no-restart"
+        echo "homebg: restart cancelled; the new background shows after the next restart"
+        exit 0
+    fi
+    sleep 1
+    n=$((n + 1))
+done
+rm -f "$C/no-restart"
+
+# "nemesis reboot" only. It unbinds the LivePatch shim and syncs before restarting
+# (real_reboot() in NEMESIS queue.c); toolbox "reboot" does neither, and the unit
+# comes back still showing the old background.
+echo "homebg: restarting the head unit"
+nemesis reboot

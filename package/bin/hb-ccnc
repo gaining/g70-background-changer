@@ -1,0 +1,121 @@
+#!/system/bin/sh
+# hb-ccnc <set|remove> [stage-dir]
+# Run as root by the Background Changer app (nemesis root -c). Puts the chosen picture
+# behind the ccNC home screen as a ccNC theme, or takes that theme away again.
+# Prints progress lines, then HB_OK or HB_FAIL <reason> as the last line.
+# Exit 0 ok, 1 failed, 2 usage.
+#
+# Why a theme and not a patch: ccNC Home is /data/app/dev.ccnc.home-1.apk, and NEMESIS
+# LivePatch only mounts over /system, so the launcher patching this package does for the
+# stock home cannot reach it. ccNC's own supported route is a theme: a folder of files,
+# never scripts, at /data/data/dev.ccnc.home/files/themes/<id>/, holding theme.json and a
+# 1920x720 JPEG wallpaper. The ownership, modes, SELinux relabel and the broadcast below
+# are what ccNC's own theme-pack postinstall does, so this lands the same way the Theme
+# Store would. No restart: ccNC reads themes from disk.
+#
+# Only mksh builtins and toolbox (cat, rm, mkdir, chmod, chown, ls, restorecon, am).
+# Note there is no cp on this unit, so the picture is copied with cat.
+C=/data/nemesis/home-background
+THEME=my-background                       # fixed: pick it once in Settings > Screen Theme
+APP=/data/data/dev.ccnc.home
+DEST=$APP/files/themes/$THEME
+
+fail() { echo "HB_FAIL $*"; exit 1; }
+
+action=$1; stage=$2
+case "$action" in
+    set) [ -d "$stage" ] || fail "no picture folder $stage" ;;
+    remove) ;;
+    *) echo "usage: hb-ccnc <set|remove> [stage-dir]"; exit 2 ;;
+esac
+
+# ccNC Home's Linux uid owns the pack files so Home can serve them to the other ccNC apps.
+# Read from Android's own package list: this shell has no cut, sed or awk.
+home_uid() {
+    while read -r name uid rest; do
+        [ "$name" = dev.ccnc.home ] && { echo "$uid"; return 0; }
+    done < /data/system/packages.list
+}
+U=$(home_uid)
+[ -n "$U" ] || fail "ccNC Home is not installed, so it has no home screen to change."
+
+if [ "$action" = remove ]; then
+    rm -rf "$DEST"
+    [ -d "$DEST" ] && fail "could not remove the theme"
+    rm -f "$C/ccnc-rev"
+    echo "removed the ccNC theme"
+    am broadcast -f 32 -n dev.ccnc.home/.ThemeInstalledReceiver --es pack "$THEME" >/dev/null 2>&1
+    echo "HB_OK"
+    exit 0
+fi
+
+[ -s "$stage/wallpaper.jpg" ] || fail "the picture was not saved"
+
+# ccNC wants the version raised for every update, so it is counted here and kept outside
+# the theme folder - the folder is wiped and rewritten on each apply.
+mkdir -p "$C" && chmod 700 "$C" || fail "cannot create $C"
+REV=0
+[ -f "$C/ccnc-rev" ] && read -r REV < "$C/ccnc-rev"
+case "$REV" in ''|*[!0-9]*) REV=0 ;; esac
+REV=$((REV + 1))
+
+echo "writing the theme"
+mkdir -p "$APP/files/themes" || fail "cannot create ccNC's themes folder"
+rm -rf "$DEST"
+mkdir -p "$DEST" || fail "cannot create $DEST"
+
+# brands lists both: ccNC knows hyundai and kia, and a Genesis reports as one of them.
+# shade is lighter than ccNC's template (#99000000) on purpose - the picture is already
+# darkened by the app's own Brightness slider, and stacking both buries it.
+# No "icons" key, so every ccNC icon stays ccNC's own.
+cat > "$DEST/theme.json" <<EOF
+{
+  "id": "$THEME",
+  "name": "My Background",
+  "author": "Background Changer",
+  "version": "1.$REV",
+  "description": "Your own picture, set with Background Changer.",
+  "brands": ["hyundai", "kia"],
+  "light": false,
+  "colors": {
+    "background": ["#05070A", "#0B1118", "#101922", "#06090C"],
+    "glow1": "#00000000",
+    "glow2": "#00000000",
+    "shade": "#4D000000",
+    "card": "#5C2A343D",
+    "subtext": "#B4BEC6",
+    "accent": "#4FB3E8"
+  },
+  "wallpaper": "wallpaper.jpg",
+  "boot_video": null,
+  "shutdown_video": null,
+  "font": null
+}
+EOF
+[ -s "$DEST/theme.json" ] || { rm -rf "$DEST"; fail "cannot write theme.json"; }
+cat "$stage/wallpaper.jpg" > "$DEST/wallpaper.jpg" || { rm -rf "$DEST"; fail "cannot write the wallpaper"; }
+[ -s "$DEST/wallpaper.jpg" ] || { rm -rf "$DEST"; fail "the wallpaper did not copy"; }
+
+# Ownership and modes exactly as ccNC's own theme packs set them, so Home can read the
+# pack and nothing else can. Every file by hand: not every toolbox has chown -R.
+own() {
+    chown "$U:$U" "$1" && chmod 0700 "$1"
+    for f in "$1"/*; do [ -e "$f" ] && own "$f"; done
+    return 0
+}
+chown "$U:$U" "$APP/files" "$APP/files/themes" 2>/dev/null
+own "$DEST"
+chmod 0771 "$APP/files" 2>/dev/null
+chmod 0700 "$APP/files/themes" 2>/dev/null
+restorecon -R "$APP/files" 2>/dev/null
+
+[ -f "$DEST/theme.json" ] || fail "theme.json is missing after writing"
+echo "$REV" > "$C/ccnc-rev"
+chmod 600 "$C/ccnc-rev" 2>/dev/null
+echo "theme written (version 1.$REV)"
+
+# Tells ccNC Home a pack arrived; flag 32 reaches it even when Home has not run yet.
+am broadcast -f 32 -n dev.ccnc.home/.ThemeInstalledReceiver --es pack "$THEME" >/dev/null 2>&1
+
+echo "HB_OK"
+exit 0

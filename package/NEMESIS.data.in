@@ -1,0 +1,31 @@
+[nemesis]
+version=1.2
+id=home.background
+name=G70 Background Changer
+type=application
+package-version=@VERSION@
+short-desc="Your own pictures behind the home screen, picked from USB."
+detailed-desc="Home screen backgrounds from your own pictures. Pick one on a USB drive for page 1, pages 2-3, all pages, or the ccNC home screen. LivePatch: /system is not written. Uninstall and restart to restore stock."
+changelog="@CHANGELOG@"
+os=*S5W_M*,*.0000.V*
+models=any
+depends=usb-handler@>=1.17.2
+preuninstall=scripts/preun.sh
+
+[app.0]
+kind=apk
+path=app/BackgroundChanger.apk
+package=com.homebackground
+component=com.homebackground/.MainActivity
+
+[patch.1]
+target=/system/*/Launcher_WP3.apk
+engine=exec
+tool=bin/lp-homebg
+args=launcher
+
+[patch.2]
+target=/system/framework/framework-res.apk
+engine=exec
+tool=bin/lp-homebg
+args=framework

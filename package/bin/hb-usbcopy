@@ -1,0 +1,29 @@
+#!/system/bin/sh
+# hb-usbcopy <dest-dir> <owner-uid>
+# Run as root by the Background Changer app when it cannot read the USB drive itself.
+# Copies pictures (jpg, jpeg, png, webp, bmp) from the top of each USB drive and from a
+# Backgrounds folder on it into <dest-dir>, readable by <owner-uid>. At most 60 files.
+# Prints one line per copied file, then HB_OK <count>.
+dest=$1; uid=$2
+[ -d "$dest" ] && [ -n "$uid" ] || { echo "usage: hb-usbcopy <dest-dir> <owner-uid>"; exit 2; }
+n=0
+seen=" "
+copy_from() {
+    for f in "$1"/*; do
+        [ $n -ge 60 ] && return
+        [ -f "$f" ] || continue
+        b=${f##*/}
+        case "$b" in .*) continue ;; esac
+        case "$b" in *.[jJ][pP][gG]|*.[jJ][pP][eE][gG]|*.[pP][nN][gG]|*.[wW][eE][bB][pP]|*.[bB][mM][pP]) ;; *) continue ;; esac
+        case "$seen" in *" $b "*) continue ;; esac
+        seen="$seen$b "
+        cat "$f" > "$dest/$b" && chown $uid "$dest/$b" && chmod 644 "$dest/$b" && { echo "$f"; n=$((n+1)); }
+    done
+}
+for v in /storage/* /storage/*/* /mnt/media_rw/* /mnt/usb* /mnt/*/usb*; do
+    [ -d "$v" ] || continue
+    case "$v" in /storage/emulated*|/storage/sdcard*|/mnt/shell*|/mnt/asec*|/mnt/obb*|/mnt/secure*) continue ;; esac
+    for b in Backgrounds backgrounds BACKGROUNDS; do [ -d "$v/$b" ] && copy_from "$v/$b"; done
+    copy_from "$v"
+done
+echo "HB_OK $n"
